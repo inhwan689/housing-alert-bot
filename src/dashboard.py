@@ -15,7 +15,7 @@ import sqlite3
 from datetime import date, datetime, timedelta
 
 from .config import DASHBOARD_PATH
-from .filters import is_highlight, matches
+from .filters import is_highlight, matches, title_key
 from .models import Listing, pick
 
 log = logging.getLogger(__name__)
@@ -40,8 +40,16 @@ def _row_to_listing(row: sqlite3.Row) -> Listing:
         category=row["category"] or "", region=row["region"] or "",
         supplier=row["supplier"] or "", notice_date=row["notice_date"] or "",
         apply_start=row["apply_start"] or "", apply_end=row["apply_end"] or "",
-        status=row["status"] or "", url=row["url"] or "",
+        status=row["status"] or "", url=row["url"] or "", raw=json.loads(row["raw"] or "{}"),
     )
+
+
+def myhome_by_title(con: sqlite3.Connection) -> dict[str, list[Listing]]:
+    """제목별 마이홈 공고. filters.matches 의 twins 인자로 쓴다."""
+    out: dict[str, list[Listing]] = {}
+    for row in con.execute("SELECT * FROM listings WHERE source = 'myhome_notice'"):
+        out.setdefault(title_key(row["title"] or ""), []).append(_row_to_listing(row))
+    return out
 
 
 # 공고 제목의 행정 문구. 카드에서는 떼고, 원문은 title 속성으로 남긴다.
@@ -157,6 +165,8 @@ def collect_rows(con: sqlite3.Connection, filters_cfg: dict) -> list[dict]:
     today = today_d.isoformat()
     fresh_after = (datetime.now() - timedelta(days=NEW_DAYS)).isoformat(timespec="seconds")
 
+    twins = myhome_by_title(con)
+    skip_closed = bool(filters_cfg.get("skip_closed", True))
     out: list[dict] = []
     for row in con.execute("SELECT * FROM listings"):
         item = _row_to_listing(row)
@@ -186,7 +196,7 @@ def collect_rows(con: sqlite3.Connection, filters_cfg: dict) -> list[dict]:
             "dEnd": d_end,
             "dStart": d_start,
             "soon": state == "open" and d_end is not None and d_end <= SOON_DAYS,
-            "mine": matches(item, filters_cfg),
+            "mine": not (skip_closed and state == "closed") and matches(item, filters_cfg, twins),
             "star": is_highlight(item, filters_cfg),
             "isNew": (row["first_seen"] or "") >= fresh_after,
         })

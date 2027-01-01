@@ -12,7 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src import store  # noqa: E402
 from src.collectors.myhome_api import _merge_areas, _to_listing  # noqa: E402
-from src.filters import apply_filters  # noqa: E402
+from src import config  # noqa: E402
+from src.filters import apply_filters, matches, title_key  # noqa: E402
 from src.models import Listing, norm_date  # noqa: E402
 from src.notify import send  # noqa: E402
 
@@ -114,6 +115,35 @@ def main() -> int:
     kept = apply_filters(pool, dcfg)
     check("목록 밖 구만 탈락, 구 없는 공고는 통과",
           sorted(i.source_id for i, _ in kept), ["19631-0", "D1", "D3", "D4"])
+
+    print("\n내 조건 (실제 filters.yaml)")
+    def mine(title: str, twins=None, source="test", **kw) -> bool:
+        item = make("M", title, **kw)
+        item.source = source
+        return matches(item, config.FILTERS, twins)
+    for title, want in [
+        ("26년 4차 청년 매입임대주택 예비입주자 모집공고", True),
+        ("2026년 3차 청년안심주택(공공임대) 입주자 모집공고", True),
+        ("강서염창 통합공공임대주택 최초 입주자 모집공고", True),
+        ("청년·신혼부부 매입임대주택 모집공고", True),
+        ("2026년 하반기 신혼·신생아 매입임대주택Ⅱ 모집공고", False),
+        ("청년안심주택 신혼부부형 추가모집공고", False),
+        ("2026 다자녀 전세임대 입주자 모집 공고", False),
+        ("자립준비청년 청년 매입임대주택 우선공급 모집공고", False),
+        ("청년예술인주택 잔여세대 모집 공고", False),
+        ("2027년 희망돌보미 모집공고문", False),
+        ("제52차 장기전세주택 입주자 모집공고", False),
+        ("2026년 청년 전세임대 1순위 입주자 수시모집", False),
+        ("50년 공공임대주택 예비입주자 모집", False),
+    ]:
+        check(title, mine(title), want)
+    check("유형이 원본에만 있어도 제외", mine("예비입주자 모집", raw={"suplyTyNm": "국민임대"}), False)
+    check("보증금 1,000만/월 40만은 통과", mine("행복주택", raw={"rentGtn": 10000000, "mtRntchrg": 400000}), True)
+    check("월세만 맞으면 제외", mine("행복주택", raw={"rentGtn": 46500000, "mtRntchrg": 225000}), False)
+    check("보증금만 맞으면 제외", mine("행복주택", raw={"rentGtn": 5000000, "mtRntchrg": 500000}), False)
+    check("금액이 0이면 통과", mine("행복주택", raw={"rentGtn": 0, "mtRntchrg": 0}), True)
+    twin = {title_key("서울공릉 행복주택"): [make("T", "서울공릉 행복주택", region="서울특별시 노원구")]}
+    check("LH 공고는 마이홈 쪽 구로 판정", mine("[정정공고]서울공릉 행복주택", twin, "lh_notice"), False)
 
     print("\n알림 출력(dry-run)")
     check("웹훅 없이도 안전하게 처리", send("", kept, dry_run=True), True)

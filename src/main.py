@@ -97,7 +97,7 @@ def main() -> int:
         con.close()
         return 1 if had_error and ok_n == 0 else 0
 
-    kept = apply_filters(all_changes, config.FILTERS)
+    kept = apply_filters(all_changes, config.FILTERS, dashboard.myhome_by_title(con))
     # 마감 임박 순. 마감일을 모르는 건 뒤로 민다.
     kept.sort(key=lambda t: (t[0].apply_end or "9999-99-99", t[0].title))
 
